@@ -39,7 +39,7 @@ export function createDeckTextures(
   sector: SectorTheme,
   maxAnisotropy: number,
 ): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -53,9 +53,9 @@ export function createDeckTextures(
   ctx.fillRect(0, 0, size, size);
 
   // Subtle architectural panel grid
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-  ctx.lineWidth = 2;
-  for (let y = 0; y < size; y += 64) {
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+  ctx.lineWidth = 3;
+  for (let y = 0; y < size; y += 128) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(size, y);
@@ -65,9 +65,9 @@ export function createDeckTextures(
   // 5-lane divider markings across 10.8m width -> lane boundaries at x = -3,-1,1,3
   // U spans -5.4 .. +5.4 => normalized u positions:
   const boundaries = [-3.0, -1.0, 1.0, 3.0];
-  ctx.strokeStyle = `rgba(${Math.round(lineColor.r * 255)}, ${Math.round(lineColor.g * 255)}, ${Math.round(lineColor.b * 255)}, 0.48)`;
-  ctx.lineWidth = 3;
-  ctx.setLineDash([28, 20]);
+  ctx.strokeStyle = `rgba(${Math.round(lineColor.r * 255)}, ${Math.round(lineColor.g * 255)}, ${Math.round(lineColor.b * 255)}, 0.52)`;
+  ctx.lineWidth = 6;
+  ctx.setLineDash([56, 40]);
   for (const bx of boundaries) {
     const u = ((bx + 5.4) / 10.8) * size;
     ctx.beginPath();
@@ -79,16 +79,16 @@ export function createDeckTextures(
 
   // Edge safety trim stripes
   ctx.fillStyle = `#${lineColor.getHexString()}`;
-  ctx.fillRect(6, 0, 8, size);
-  ctx.fillRect(size - 14, 0, 8, size);
+  ctx.fillRect(12, 0, 16, size);
+  ctx.fillRect(size - 28, 0, 16, size);
 
   // Center directional micro-ticks
-  ctx.fillStyle = `rgba(${Math.round(accentColor.r * 255)}, ${Math.round(accentColor.g * 255)}, ${Math.round(accentColor.b * 255)}, 0.25)`;
-  for (let y = 16; y < size; y += 128) {
+  ctx.fillStyle = `rgba(${Math.round(accentColor.r * 255)}, ${Math.round(accentColor.g * 255)}, ${Math.round(accentColor.b * 255)}, 0.28)`;
+  for (let y = 32; y < size; y += 256) {
     ctx.beginPath();
     ctx.moveTo(size * 0.5, y);
-    ctx.lineTo(size * 0.5 - 12, y + 18);
-    ctx.lineTo(size * 0.5 + 12, y + 18);
+    ctx.lineTo(size * 0.5 - 24, y + 36);
+    ctx.lineTo(size * 0.5 + 24, y + 36);
     ctx.closePath();
     ctx.fill();
   }
@@ -102,17 +102,17 @@ export function createDeckTextures(
 
   // Linear grayscale bump map for deck panel micro-relief
   const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = 256;
-  bumpCanvas.height = 256;
+  bumpCanvas.width = 512;
+  bumpCanvas.height = 512;
   const bctx = bumpCanvas.getContext('2d')!;
   bctx.fillStyle = '#808080';
-  bctx.fillRect(0, 0, 256, 256);
+  bctx.fillRect(0, 0, 512, 512);
   bctx.strokeStyle = '#555555';
-  bctx.lineWidth = 3;
-  for (let y = 0; y < 256; y += 32) {
+  bctx.lineWidth = 5;
+  for (let y = 0; y < 512; y += 64) {
     bctx.beginPath();
     bctx.moveTo(0, y);
-    bctx.lineTo(256, y);
+    bctx.lineTo(512, y);
     bctx.stroke();
   }
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);

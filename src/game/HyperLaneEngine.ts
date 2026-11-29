@@ -237,24 +237,16 @@ export class HyperLaneEngine {
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobileDevice,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl
-        ? 1
-        : this.isMobileDevice
-          ? Math.min(window.devicePixelRatio, 1.25)
-          : Math.min(window.devicePixelRatio, 2),
-    );
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isMobileDevice
-      ? THREE.BasicShadowMap
-      : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -276,8 +268,7 @@ export class HyperLaneEngine {
     this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.55);
     this.keyLight.position.set(16, 28, 12);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    const shadowSize = this.isMobileDevice ? 512 : 1024;
-    this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 90;
     const d = 22;
@@ -482,13 +473,7 @@ export class HyperLaneEngine {
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     this.isMobileDevice = coarse || width < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl
-        ? 1
-        : this.isMobileDevice
-          ? Math.min(window.devicePixelRatio, 1.25)
-          : Math.min(window.devicePixelRatio, 2),
-    );
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -774,8 +759,7 @@ export class HyperLaneEngine {
     // Update deck textures
     this.deckMap?.dispose();
     this.deckBump?.dispose();
-    const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const maxAniso = this.isMobileDevice ? Math.min(2, rawAniso) : rawAniso;
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const { map, bumpMap } = createDeckTextures(sector, maxAniso);
     this.deckMap = map;
     this.deckBump = bumpMap;
