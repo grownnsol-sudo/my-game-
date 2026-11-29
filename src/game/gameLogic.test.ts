@@ -233,4 +233,24 @@ test('touch slide steering helper moves smoothly toward clamped target X and set
   assert.equal(computeSlideSteerAxis(-4.35, -20), 0);
 });
 
+test('in-stage speed starts slower and accelerates faster toward finish with dense hurdles', () => {
+  const stage1 = createStageDefinition(1);
+  const stage20 = createStageDefinition(20);
+  const player = createInitialPlayerState(3);
+
+  player.z = 0;
+  const startSpeed = computeForwardSpeed(player, stage1);
+  player.z = -stage1.length * 0.5;
+  const midSpeed = computeForwardSpeed(player, stage1);
+  player.z = -stage1.length * 0.95;
+  const endSpeed = computeForwardSpeed(player, stage1);
+
+  assert.ok(startSpeed < stage1.baseSpeed, 'Stage should launch slower than nominal base speed');
+  assert.ok(midSpeed > startSpeed, 'Speed should accelerate by mid-stage');
+  assert.ok(endSpeed > midSpeed * 1.15, 'Speed should accelerate noticeably faster near finish');
+  assert.ok(stage1.obstacles.length >= 35, `Expected dense hurdles on Stage 1, got ${stage1.obstacles.length}`);
+  assert.ok(stage20.obstacles.length >= 50, `Expected denser hurdles on Stage 20, got ${stage20.obstacles.length}`);
+});
+
+
 

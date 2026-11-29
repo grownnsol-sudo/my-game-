@@ -1,6 +1,7 @@
 import React from 'react';
 import { getSectorForStage, getStageName } from '../game/sectors';
 import type { PlayerSaveData } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   selectedStage: number;
@@ -25,9 +26,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 sm:p-10 md:p-14">
-      {/* Top-right mute utility button */}
-      <div className="flex items-start justify-between">
-        <div />
+      {/* Top utility bar: Install App CTA + Mute button */}
+      <div className="flex items-start justify-between gap-3">
+        <PWAInstallButton />
         <button
           type="button"
           tabIndex={-1}

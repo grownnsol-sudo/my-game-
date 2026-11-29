@@ -121,6 +121,11 @@ const DASH_COOLDOWN = 1.45;
 const DASH_SPEED_MULT = 1.48;
 
 export function computeForwardSpeed(player: PlayerSimState, stage: StageDefinition): number {
+  const progress = Math.min(1, Math.max(0, -player.z / Math.max(1, stage.length)));
+  // Start gentler at 0.84x and accelerate smoothly faster and faster up to 1.34x at finish
+  const stageRamp = 0.84 + 0.5 * Math.pow(progress, 0.9);
+  const progressiveBase = stage.baseSpeed * stageRamp;
+
   let mult = 1.0;
   if (player.powerUps.speedSlow > 0) {
     mult *= POWERUP_EFFECT_CONFIG.slow.speedMultiplier;
@@ -134,7 +139,7 @@ export function computeForwardSpeed(player: PlayerSimState, stage: StageDefiniti
   if (player.dashTimer > 0) {
     mult = Math.max(mult, DASH_SPEED_MULT);
   }
-  return Math.min(stage.maxSpeed * 1.15, stage.baseSpeed * mult);
+  return Math.min(stage.maxSpeed * 1.18, progressiveBase * mult);
 }
 
 export function computeEffectiveScoreMultiplier(player: PlayerSimState): number {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { StageSelectModal } from './components/StageSelectModal';
 import { StatusModal } from './components/StatusModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -278,6 +279,9 @@ export default function App() {
           onClose={() => setStageModalOpen(false)}
         />
       )}
+
+      {/* Offline Status Toast */}
+      <OfflineIndicator />
     </main>
   );
 }

@@ -55,28 +55,29 @@ export function computeStageScaling(stageNumber: number): StageScalingParams {
   const mod10 = s % 10;
   const bossSurge = mod10 === 0 ? 1.2 : 0;
 
-  // Monotonically increasing base speed from 24 m/s (Stage 1) to 47 m/s (Stage 100)
-  const rawBaseSpeed = 24 + 23 * Math.pow(t, 0.88) + bossSurge;
-  const baseSpeed = Math.round(Math.max(24, Math.min(49, rawBaseSpeed)) * 10) / 10;
-  const maxSpeed = Math.round(baseSpeed * 1.42 * 10) / 10;
+  // Monotonically increasing base speed from 25 m/s (Stage 1) to 51 m/s (Stage 100)
+  // Combined with the in-stage ramp (0.84x -> 1.34x), every stage starts steady and gets faster and faster
+  const rawBaseSpeed = 25 + 26 * Math.pow(t, 0.86) + bossSurge;
+  const baseSpeed = Math.round(Math.max(25, Math.min(53, rawBaseSpeed)) * 10) / 10;
+  const maxSpeed = Math.round(baseSpeed * 1.65 * 10) / 10;
 
-  // Track length scales from 580m to 1360m
-  const length = Math.round(580 + 780 * Math.pow(t, 0.9) + (mod10 === 0 ? 120 : 0));
+  // Track length scales from 600m to 1420m
+  const length = Math.round(600 + 820 * Math.pow(t, 0.9) + (mod10 === 0 ? 130 : 0));
 
-  // Reaction time floor: guarantee >= 0.72s between obstacle rows even at Stage 100
-  const minRowSpacing = Math.round(Math.max(19, baseSpeed * 0.74) * 10) / 10;
+  // Reaction time floor: guarantee >= 0.74s between primary rows even at Stage 100
+  const minRowSpacing = Math.round(Math.max(18.5, baseSpeed * 0.74) * 10) / 10;
 
-  // Step-by-step hazard complexity knobs
-  const hazardDensity = Math.min(0.95, 0.28 + 0.67 * Math.pow(t, 0.75));
-  const movingRatio = s < 5 ? 0 : Math.min(0.32, 0.08 + 0.24 * ((s - 5) / 95));
-  const laserRatio = s < 12 ? 0 : Math.min(0.24, 0.06 + 0.18 * ((s - 12) / 88));
-  const droneRatio = s < 7 ? 0 : Math.min(0.22, 0.08 + 0.14 * ((s - 7) / 93));
-  const jetRatio = s < 3 ? 0 : Math.min(0.28, 0.1 + 0.18 * ((s - 3) / 97));
-  const jetApproachSpeed = s < 3 ? 0 : Math.round((15 + 21 * Math.pow((s - 3) / 97, 0.85)) * 10) / 10;
+  // Higher step-by-step hazard density & earlier multi-hazard introductions
+  const hazardDensity = Math.min(0.98, 0.46 + 0.52 * Math.pow(t, 0.72));
+  const movingRatio = s < 3 ? 0 : Math.min(0.32, 0.1 + 0.22 * ((s - 3) / 97));
+  const laserRatio = s < 6 ? 0 : Math.min(0.25, 0.08 + 0.17 * ((s - 6) / 94));
+  const droneRatio = s < 4 ? 0 : Math.min(0.22, 0.1 + 0.12 * ((s - 4) / 96));
+  const jetRatio = s < 2 ? 0 : Math.min(0.28, 0.12 + 0.16 * ((s - 2) / 98));
+  const jetApproachSpeed = s < 2 ? 0 : Math.round((16 + 24 * Math.pow((s - 2) / 98, 0.85)) * 10) / 10;
 
   // Positive Power-ups scale from 2 to 5; Cryo Slow items scale from 0 (Stage 1) to 4
   const powerUpBudget = s <= 10 ? 2 : s <= 35 ? 3 : s <= 70 ? 4 : 5;
-  const slowItemBudget = s < 2 ? 0 : s <= 15 ? 1 : s <= 45 ? 2 : s <= 80 ? 3 : 4;
+  const slowItemBudget = s < 2 ? 0 : s <= 12 ? 1 : s <= 40 ? 2 : s <= 75 ? 3 : 4;
 
   return {
     stageNumber: s,
@@ -274,10 +275,10 @@ export function createStageDefinition(stageNumber: number): StageDefinition {
 
   while (cursorZ > -scaling.length + 52) {
     const inBossArena = isBossStage && cursorZ <= bossStartZ && cursorZ >= bossEndZ;
-    // In boss arena, spawn sparser cover/utility pads so player focuses on Warden telegraphs
+    // Tighter row spacing for denser hurdles and higher challenge
     const rowSpacing = inBossArena
-      ? scaling.minRowSpacing * 1.45
-      : scaling.minRowSpacing * (0.95 + rng() * 0.45 * (1.2 - scaling.hazardDensity * 0.45));
+      ? scaling.minRowSpacing * 1.35
+      : scaling.minRowSpacing * (0.85 + rng() * 0.26 * (1.12 - scaling.hazardDensity * 0.45));
 
     // Pick a guaranteed open lane adjacent or within 1 step of previous safe lane
     const laneDelta = Math.floor(rng() * 3) - 1; // -1, 0, +1
@@ -288,21 +289,26 @@ export function createStageDefinition(stageNumber: number): StageDefinition {
     const jumpLanes = new Set<number>();
 
     if (inBossArena) {
-      // Utility pads & occasional low barrier during boss fight
-      if (rng() < 0.45) {
+      // More jump hurdles & tactical utility pads during boss fight
+      if (rng() < 0.35) {
         const padLane = Math.floor(rng() * 5);
         obstacles.push(makeObstacle(nextObsId++, 'boost_pad', padLane, cursorZ, rng, scaling));
       } else {
         const barrierLane = (safeLane + 2) % 5;
         obstacles.push(makeObstacle(nextObsId++, 'barrier', barrierLane, cursorZ, rng, scaling));
         jumpLanes.add(barrierLane);
+        if (s >= 20) {
+          const secondBarrier = (safeLane + 4) % 5;
+          obstacles.push(makeObstacle(nextObsId++, 'barrier', secondBarrier, cursorZ, rng, scaling));
+          jumpLanes.add(secondBarrier);
+        }
       }
     } else {
       const roll = rng();
 
-      if (s >= 3 && roll < scaling.jetRatio) {
+      if (s >= 2 && roll < scaling.jetRatio) {
         // Oncoming Interceptor Jets flying from the front down specific lanes!
-        const jetCount = s < 16 ? 1 : s < 55 ? 2 : 3;
+        const jetCount = s < 12 ? 1 : s < 45 ? 2 : 3;
         const candidates = [0, 1, 2, 3, 4].filter((l) => l !== safeLane);
         for (let i = 0; i < jetCount && candidates.length > 0; i++) {
           const idx = Math.floor(rng() * candidates.length);
@@ -310,57 +316,59 @@ export function createStageDefinition(stageNumber: number): StageDefinition {
           obstacles.push(makeObstacle(nextObsId++, 'jet', lane, cursorZ, rng, scaling));
           blockedLanes.add(lane);
         }
-      } else if (s >= 5 && roll < scaling.jetRatio + scaling.movingRatio) {
-        // Sweeper gate row (1 sweeper) + optional boost pad
+      } else if (s >= 3 && roll < scaling.jetRatio + scaling.movingRatio) {
+        // Sweeper gate row + flank hurdle
         obstacles.push(makeObstacle(nextObsId++, 'sweeper', 2, cursorZ, rng, scaling));
-        if (rng() < 0.35) {
-          const padLane = safeLane;
-          obstacles.push(makeObstacle(nextObsId++, 'boost_pad', padLane, cursorZ + 6, rng, scaling));
+        if (rng() < 0.45) {
+          const hurdleLane = (safeLane + 1) % 5;
+          obstacles.push(makeObstacle(nextObsId++, 'barrier', hurdleLane, cursorZ - 5, rng, scaling));
+          jumpLanes.add(hurdleLane);
         }
-      } else if (s >= 12 && roll < scaling.jetRatio + scaling.movingRatio + scaling.laserRatio) {
-        // Laser Archway pattern: 2-3 lanes with lasers, always leaving safeLane open!
-        const archCount = s > 50 ? 3 : 2;
+        if (rng() < 0.25) {
+          obstacles.push(makeObstacle(nextObsId++, 'boost_pad', safeLane, cursorZ + 6, rng, scaling));
+        }
+      } else if (s >= 6 && roll < scaling.jetRatio + scaling.movingRatio + scaling.laserRatio) {
+        // Laser Archway pattern: 2-4 lanes with lasers, always leaving safeLane open!
+        const archCount = s > 35 ? 3 : 2;
         const candidates = [0, 1, 2, 3, 4].filter((l) => l !== safeLane);
         for (let i = 0; i < archCount && candidates.length > 0; i++) {
           const idx = Math.floor(rng() * candidates.length);
           const lane = candidates.splice(idx, 1)[0];
-          const kind: ObstacleKind = rng() < 0.55 ? 'laser_low' : 'laser_high';
+          const kind: ObstacleKind = rng() < 0.58 ? 'laser_low' : 'laser_high';
           obstacles.push(makeObstacle(nextObsId++, kind, lane, cursorZ, rng, scaling));
           if (kind === 'laser_low') jumpLanes.add(lane);
           else blockedLanes.add(lane);
         }
-      } else if (s >= 7 && roll < scaling.jetRatio + scaling.movingRatio + scaling.laserRatio + scaling.droneRatio) {
-        // Destructible Drone formation + flank pillar
-        const droneCount = s > 45 ? 2 : 1;
+      } else if (s >= 4 && roll < scaling.jetRatio + scaling.movingRatio + scaling.laserRatio + scaling.droneRatio) {
+        // Destructible Drone formation + flank hurdles/pillars
+        const droneCount = s > 35 ? 2 : 1;
         const candidates = [0, 1, 2, 3, 4].filter((l) => l !== safeLane);
         for (let i = 0; i < droneCount && candidates.length > 0; i++) {
           const idx = Math.floor(rng() * candidates.length);
           const lane = candidates.splice(idx, 1)[0];
           obstacles.push(makeObstacle(nextObsId++, 'drone', lane, cursorZ, rng, scaling));
         }
-        if (s > 18 && candidates.length > 0 && rng() < 0.6) {
+        if (s > 10 && candidates.length > 0 && rng() < 0.72) {
           const pillarLane = candidates[Math.floor(rng() * candidates.length)];
           obstacles.push(makeObstacle(nextObsId++, 'pillar', pillarLane, cursorZ, rng, scaling));
           blockedLanes.add(pillarLane);
         }
       } else {
-        // Standard architectural pattern: Pillars + Barriers + occasional Ramp or Boost Pad
-        // Guarantee at least 1-2 open lanes (safeLane is ALWAYS clear!)
-        const maxObstaclesInRow = s <= 3 ? 2 : s <= 25 ? 3 : 4;
+        // Dense Hurdles & Pillars pattern: 2..4 obstacles per row while safeLane stays pillar-free!
+        const maxObstaclesInRow = s <= 2 ? 3 : 4;
         const desiredCount = Math.min(
           maxObstaclesInRow,
-          Math.max(1, Math.round(1 + scaling.hazardDensity * 2.6 + (rng() - 0.35))),
+          Math.max(2, Math.round(1.6 + scaling.hazardDensity * 2.4 + (rng() - 0.35))),
         );
         const candidates = [0, 1, 2, 3, 4].filter((l) => l !== safeLane);
 
-        // Leave at least 2 lanes clear on early stages (1..12)
-        const minClearLanes = s <= 12 ? 2 : 1;
+        const minClearLanes = s <= 4 ? 2 : 1;
         const allowedPlaced = Math.min(desiredCount, 5 - minClearLanes);
 
         for (let i = 0; i < allowedPlaced && candidates.length > 0; i++) {
           const idx = Math.floor(rng() * candidates.length);
           const lane = candidates.splice(idx, 1)[0];
-          const isBarrier = rng() < (s < 10 ? 0.5 : 0.42);
+          const isBarrier = rng() < (s < 14 ? 0.58 : 0.48);
           if (isBarrier) {
             obstacles.push(makeObstacle(nextObsId++, 'barrier', lane, cursorZ, rng, scaling));
             jumpLanes.add(lane);
@@ -370,12 +378,16 @@ export function createStageDefinition(stageNumber: number): StageDefinition {
           }
         }
 
-        // Occasionally place a ramp or boost pad in the safeLane!
-        if (s >= 4 && rng() < 0.22) {
-          const utilityKind: ObstacleKind = rng() < 0.48 ? 'ramp' : 'boost_pad';
+        // Mid-row jumpable hurdle wave in safeLane on Stage 3+ for extra hurdle action!
+        if (s >= 3 && rng() < 0.36) {
+          obstacles.push(
+            makeObstacle(nextObsId++, 'barrier', safeLane, cursorZ - rowSpacing * 0.48, rng, scaling),
+          );
+          jumpLanes.add(safeLane);
+        } else if (s >= 4 && rng() < 0.2) {
+          const utilityKind: ObstacleKind = rng() < 0.52 ? 'ramp' : 'boost_pad';
           obstacles.push(makeObstacle(nextObsId++, utilityKind, safeLane, cursorZ, rng, scaling));
           if (utilityKind === 'ramp') {
-            // Aerial prism arc after ramp!
             for (let a = 1; a <= 3; a++) {
               prisms.push({
                 id: nextPrismId++,
@@ -498,9 +510,9 @@ export function createStageDefinition(stageNumber: number): StageDefinition {
         enabled: true,
         startZ: bossStartZ,
         endZ: bossEndZ,
-        maxHp: 6 + Math.floor(s / 10) * 2,
-        attackInterval: Math.max(1.35, 2.5 - (s / 100) * 0.9),
-        telegraphDuration: Math.max(0.45, 0.72 - (s / 100) * 0.2),
+        maxHp: 8 + Math.floor(s / 10) * 3,
+        attackInterval: Math.max(1.05, 2.1 - (s / 100) * 0.9),
+        telegraphDuration: Math.max(0.42, 0.68 - (s / 100) * 0.2),
       }
     : {
         enabled: false,
