@@ -1,0 +1,6 @@
+{
+  "name": "HYPERLANE 100",
+  "description": "A modern 3D forward-moving arcade skyway runner featuring 100 progressive stages, 5 neon-architectural sectors, boss wardens, and high-speed interceptor combat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
