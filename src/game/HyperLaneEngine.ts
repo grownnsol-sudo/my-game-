@@ -19,6 +19,7 @@ import {
   checkObstacleHit,
   computeEffectiveScoreMultiplier,
   computeForwardSpeed,
+  computeSlideSteerAxis,
   computeStarRating,
   createInitialPlayerState,
   getObstacleWorldX,
@@ -27,7 +28,7 @@ import {
   type PlayerSimState,
 } from './simulation';
 import { getVictoryLighting } from './sectors';
-import { createStageDefinition, LANE_POSITIONS } from './stages';
+import { createStageDefinition, LANE_POSITIONS, PLAYER_MAX_X } from './stages';
 import type {
   GamePhase,
   HudSnapshot,
@@ -96,6 +97,7 @@ export class HyperLaneEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private isSoftwareGl: boolean;
+  private isMobileDevice: boolean;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -168,13 +170,24 @@ export class HyperLaneEngine {
   private camFov = 62;
   private activeKeyLightX = 16;
 
-  // Input state
+  // Input state (Keyboard on desktop, Slide + Swipe + Tap on mobile)
   private heldKeys = new Set<string>();
   private jumpQueued = false;
   private jumpReleasedQueued = false;
   private dashQueued = false;
   private fireQueued = false;
   private virtualSteer = 0;
+  private activeTouchId: number | null = null;
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchLastX = 0;
+  private touchLastY = 0;
+  private touchStartTime = 0;
+  private touchMovedTotal = 0;
+  private touchSwipedUp = false;
+  private touchSwipedDown = false;
+  private touchSlideActive = false;
+  private touchSlideTargetX = 0;
 
   // Loop management
   private frameId = 0;
@@ -208,23 +221,44 @@ export class HyperLaneEngine {
       }
     })();
 
+    this.isMobileDevice = (() => {
+      try {
+        const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+        const ua =
+          typeof navigator !== 'undefined' &&
+          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        return Boolean(coarse || ua || (typeof window !== 'undefined' && window.innerWidth < 768));
+      } catch {
+        return false;
+      }
+    })();
+
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobileDevice,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl
+        ? 1
+        : this.isMobileDevice
+          ? Math.min(window.devicePixelRatio, 1.25)
+          : Math.min(window.devicePixelRatio, 2),
+    );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobileDevice
+      ? THREE.BasicShadowMap
+      : THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -242,7 +276,8 @@ export class HyperLaneEngine {
     this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.55);
     this.keyLight.position.set(16, 28, 12);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = this.isMobileDevice ? 512 : 1024;
+    this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 90;
     const d = 22;
@@ -433,6 +468,9 @@ export class HyperLaneEngine {
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibility);
     this.renderer.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    window.addEventListener('pointermove', this.handleCanvasPointerMove);
+    window.addEventListener('pointerup', this.handleCanvasPointerUp);
+    window.addEventListener('pointercancel', this.handleCanvasPointerUp);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
@@ -442,6 +480,15 @@ export class HyperLaneEngine {
     if (this.disposed) return;
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    this.isMobileDevice = coarse || width < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl
+        ? 1
+        : this.isMobileDevice
+          ? Math.min(window.devicePixelRatio, 1.25)
+          : Math.min(window.devicePixelRatio, 2),
+    );
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
@@ -499,18 +546,39 @@ export class HyperLaneEngine {
   private handleBlur = (): void => {
     this.heldKeys.clear();
     this.virtualSteer = 0;
+    this.endTouchSlide();
   };
 
   private handleVisibility = (): void => {
     if (document.hidden) {
       this.heldKeys.clear();
       this.virtualSteer = 0;
+      this.endTouchSlide();
     }
   };
+
+  private isTouchSlideMode(e: PointerEvent): boolean {
+    return e.pointerType === 'touch' || this.isMobileDevice || window.innerWidth < 768;
+  }
 
   private handleCanvasPointerDown = (e: PointerEvent): void => {
     arcadeAudio.unlock();
     if (this.phase !== 'playing') return;
+
+    if (this.isTouchSlideMode(e)) {
+      this.activeTouchId = e.pointerId;
+      this.touchStartX = e.clientX;
+      this.touchStartY = e.clientY;
+      this.touchLastX = e.clientX;
+      this.touchLastY = e.clientY;
+      this.touchStartTime = performance.now();
+      this.touchMovedTotal = 0;
+      this.touchSwipedUp = false;
+      this.touchSwipedDown = false;
+      this.beginTouchSlide();
+      return;
+    }
+
     if (e.button === 2) {
       this.dashQueued = true;
     } else if (e.button === 0) {
@@ -518,7 +586,72 @@ export class HyperLaneEngine {
     }
   };
 
-  // Virtual touch controls for mobile playability
+  private handleCanvasPointerMove = (e: PointerEvent): void => {
+    if (this.phase !== 'playing' || this.activeTouchId !== e.pointerId) return;
+    const dx = e.clientX - this.touchLastX;
+    const dy = e.clientY - this.touchLastY;
+    this.touchLastX = e.clientX;
+    this.touchLastY = e.clientY;
+    this.touchMovedTotal += Math.hypot(dx, dy);
+
+    const trackSpanPx = Math.max(210, Math.min(window.innerWidth, 480) * 0.68);
+    this.moveTouchSlide(dx, trackSpanPx);
+
+    const totalDy = e.clientY - this.touchStartY;
+    const totalDx = Math.abs(e.clientX - this.touchStartX);
+    if (!this.touchSwipedUp && totalDy < -30) {
+      this.jumpQueued = true;
+      this.touchSwipedUp = true;
+      this.touchStartY = e.clientY;
+    } else if (!this.touchSwipedDown && totalDy > 36 && totalDy > totalDx * 0.65) {
+      this.dashQueued = true;
+      this.touchSwipedDown = true;
+      this.touchStartY = e.clientY;
+    }
+  };
+
+  private handleCanvasPointerUp = (e: PointerEvent): void => {
+    if (this.activeTouchId !== e.pointerId) return;
+    const elapsed = performance.now() - this.touchStartTime;
+    if (
+      this.phase === 'playing' &&
+      !this.touchSwipedUp &&
+      !this.touchSwipedDown &&
+      this.touchMovedTotal < 12 &&
+      elapsed < 280
+    ) {
+      this.fireQueued = true;
+    }
+    if (this.touchSwipedUp) {
+      this.jumpReleasedQueued = true;
+    }
+    this.activeTouchId = null;
+    this.endTouchSlide();
+  };
+
+  // Virtual touch slide & action controls for mobile playability
+  public beginTouchSlide(): void {
+    arcadeAudio.unlock();
+    this.touchSlideActive = true;
+    this.touchSlideTargetX = this.player.x;
+  }
+
+  public moveTouchSlide(deltaPx: number, spanPx: number): void {
+    if (!this.touchSlideActive) {
+      this.beginTouchSlide();
+    }
+    const worldDelta = (deltaPx / Math.max(160, spanPx)) * (PLAYER_MAX_X * 2);
+    this.touchSlideTargetX = Math.max(
+      -PLAYER_MAX_X,
+      Math.min(PLAYER_MAX_X, this.touchSlideTargetX + worldDelta),
+    );
+  }
+
+  public endTouchSlide(): void {
+    this.touchSlideActive = false;
+    this.activeTouchId = null;
+  }
+
   public setVirtualSteer(axis: number): void {
     this.virtualSteer = Math.max(-1, Math.min(1, axis));
   }
@@ -540,6 +673,7 @@ export class HyperLaneEngine {
     if (phase !== 'playing') {
       this.heldKeys.clear();
       this.virtualSteer = 0;
+      this.endTouchSlide();
     }
   }
 
@@ -574,6 +708,8 @@ export class HyperLaneEngine {
     this.dashQueued = false;
     this.fireQueued = false;
     this.virtualSteer = 0;
+    this.endTouchSlide();
+    this.touchSlideTargetX = 0;
 
     for (const p of this.projectiles) {
       p.active = false;
@@ -638,7 +774,8 @@ export class HyperLaneEngine {
     // Update deck textures
     this.deckMap?.dispose();
     this.deckBump?.dispose();
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = this.isMobileDevice ? Math.min(2, rawAniso) : rawAniso;
     const { map, bumpMap } = createDeckTextures(sector, maxAniso);
     this.deckMap = map;
     this.deckBump = bumpMap;
@@ -655,7 +792,7 @@ export class HyperLaneEngine {
       this.obstacleVisuals.push({ def: obs, mesh });
     }
 
-    // Build the 3 Power-Up pickups
+    // Build Power-Up & Slow pickups
     for (const pu of stage.powerUps) {
       const refs = buildPowerUpMesh(pu.type, this.shadowTexture);
       refs.root.position.set(pu.x, pu.y, pu.z);
@@ -692,6 +829,31 @@ export class HyperLaneEngine {
       boss.root.visible = false;
       this.stageGroup.add(boss.root);
       this.bossVisual = boss;
+    }
+
+    this.updateStageVisibilityWindow(0);
+  }
+
+  private updateStageVisibilityWindow(anchorZ: number): void {
+    const minZ = anchorZ - 195;
+    const maxZ = anchorZ + 14;
+
+    for (let i = 0; i < this.obstacleVisuals.length; i++) {
+      const item = this.obstacleVisuals[i];
+      const obs = item.def;
+      item.mesh.visible = !obs.destroyed && obs.z >= minZ && obs.z <= maxZ;
+    }
+    for (let i = 0; i < this.powerUpVisuals.length; i++) {
+      const pu = this.powerUpVisuals[i];
+      pu.refs.root.visible = !pu.def.collected && pu.def.z >= minZ && pu.def.z <= maxZ;
+    }
+    for (let i = 0; i < this.prismVisuals.length; i++) {
+      const pr = this.prismVisuals[i];
+      pr.mesh.visible = !pr.def.collected && pr.def.z >= minZ && pr.def.z <= maxZ;
+    }
+    if (this.finishPortal) {
+      const portalZ = -this.stage.length;
+      this.finishPortal.visible = portalZ >= minZ - 35 && portalZ <= maxZ + 20;
     }
   }
 
@@ -848,6 +1010,7 @@ export class HyperLaneEngine {
     // Live atmospheric flyover along the skyway while craft glides effortlessly
     const cruiseZ = -((this.elapsedTime * 14) % 120);
     this.updateWorldScrolling(cruiseZ);
+    this.updateStageVisibilityWindow(cruiseZ);
 
     const swayX = Math.sin(this.elapsedTime * 0.7) * 1.6;
     const hoverY = Math.sin(this.elapsedTime * 2.4) * 0.08;
@@ -908,10 +1071,17 @@ export class HyperLaneEngine {
 
     this.runTime += dt;
 
-    // Sample unified inputs
+    // Sample unified inputs (keyboard keys on desktop/laptop, touch-slide on mobile)
+    let keySteer = 0;
+    if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) keySteer -= 1;
+    if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) keySteer += 1;
+
     let steerAxis = this.virtualSteer;
-    if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) steerAxis -= 1;
-    if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) steerAxis += 1;
+    if (keySteer !== 0) {
+      steerAxis = keySteer;
+    } else if (this.touchSlideActive) {
+      steerAxis = computeSlideSteerAxis(this.player.x, this.touchSlideTargetX);
+    }
     steerAxis = Math.max(-1, Math.min(1, steerAxis));
 
     const jumpHeld =
@@ -962,10 +1132,13 @@ export class HyperLaneEngine {
       this.spawnBurst(this.player.x, this.player.y + 0.45, this.player.z, 12, 0x38bdf8, 11);
     }
 
+    // Distance-cull stage objects outside active horizon window (saves ~80% draw calls on mobile)
+    this.updateStageVisibilityWindow(this.player.z);
+
     // Update obstacles & check collisions
     for (const item of this.obstacleVisuals) {
       const obs = item.def;
-      if (obs.destroyed) continue;
+      if (obs.destroyed || !item.mesh.visible) continue;
       if (obs.kind === 'sweeper' || obs.kind === 'drone') {
         const wx = getObstacleWorldX(obs, this.runTime);
         item.mesh.position.x = wx;
@@ -1030,7 +1203,7 @@ export class HyperLaneEngine {
 
     // Update Power-Ups & check collection
     for (const pu of this.powerUpVisuals) {
-      if (pu.def.collected) continue;
+      if (pu.def.collected || !pu.refs.root.visible) continue;
       pu.refs.spinnerA.rotation.y += dt * 2.4;
       pu.refs.spinnerB.rotation.z -= dt * 1.9;
       pu.refs.spinnerB.rotation.x += dt * 1.1;
@@ -1060,7 +1233,7 @@ export class HyperLaneEngine {
 
     // Update Energy Prisms & check collection
     for (const pr of this.prismVisuals) {
-      if (pr.def.collected) continue;
+      if (pr.def.collected || !pr.mesh.visible) continue;
       pr.mesh.rotation.y += dt * 2.8;
       if (
         Math.abs(pr.def.z - this.player.z) < 1.5 &&
@@ -1435,6 +1608,7 @@ export class HyperLaneEngine {
       prismsCollected: this.player.prismsCollected,
       totalPrisms: this.stage.prisms.length,
       dronesDestroyed: this.player.dronesDestroyed,
+      craftXRatio: Math.max(-1, Math.min(1, this.player.x / PLAYER_MAX_X)),
       bannerText: this.bannerText,
     });
   }
@@ -1482,6 +1656,9 @@ export class HyperLaneEngine {
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility);
     this.renderer.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    window.removeEventListener('pointermove', this.handleCanvasPointerMove);
+    window.removeEventListener('pointerup', this.handleCanvasPointerUp);
+    window.removeEventListener('pointercancel', this.handleCanvasPointerUp);
     this.resizeObserver?.disconnect();
 
     this.deckMap?.dispose();

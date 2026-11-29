@@ -7,6 +7,7 @@ import {
   checkObstacleHit,
   computeEffectiveScoreMultiplier,
   computeForwardSpeed,
+  computeSlideSteerAxis,
   computeStarRating,
   createInitialPlayerState,
   stepPlayerSimulation,
@@ -220,4 +221,16 @@ test('stages scale step-by-step harder with oncoming jets and distinct lighting'
   const s2 = createStageDefinition(2);
   assert.notEqual(s1.lighting.skyHorizonHex, s2.lighting.skyHorizonHex);
 });
+
+test('touch slide steering helper moves smoothly toward clamped target X and settles', () => {
+  assert.equal(computeSlideSteerAxis(0, 0.01), 0);
+  assert.equal(computeSlideSteerAxis(0, 3.5), 1);
+  assert.equal(computeSlideSteerAxis(2.0, -3.5), -1);
+  const gentle = computeSlideSteerAxis(1.0, 1.26);
+  assert.ok(gentle > 0 && gentle < 1);
+  // Clamps beyond track edges
+  assert.equal(computeSlideSteerAxis(4.35, 20), 0);
+  assert.equal(computeSlideSteerAxis(-4.35, -20), 0);
+});
+
 

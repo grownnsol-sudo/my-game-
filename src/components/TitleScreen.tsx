@@ -168,9 +168,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         )}
       </div>
 
-      {/* Bottom Safe Margin: Single flat borderless control-hint line */}
+      {/* Bottom Safe Margin: Responsive device-appropriate control hint */}
       <div className="text-center sm:text-left font-mono-num text-xs sm:text-sm tracking-wide text-slate-300 hud-text-stroke">
-        A/D or Arrows Steer · Space Jump · Shift Dash · F/Click Fire · Esc Pause
+        <span className="md:hidden">Slide to Move · Swipe Up Jump · Swipe Down Dash · Tap Fire</span>
+        <span className="hidden md:inline">A/D or Arrows Steer · Space Jump · Shift Dash · F/Click Fire · Esc Pause</span>
       </div>
     </div>
   );

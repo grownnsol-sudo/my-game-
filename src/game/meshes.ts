@@ -156,12 +156,12 @@ export function buildPlayerCraft(
   });
   const canopyMat = new THREE.MeshPhysicalMaterial({
     color: 0x38bdf8,
-    metalness: 0.1,
-    roughness: 0.08,
+    metalness: 0.12,
+    roughness: 0.06,
     clearcoat: 1.0,
-    transmission: isSoftwareGl ? 0 : 0.65,
+    envMapIntensity: 1.45,
     transparent: true,
-    opacity: isSoftwareGl ? 0.65 : 0.92,
+    opacity: 0.68,
     ior: 1.5,
   });
   const exhaustMat = new THREE.MeshBasicMaterial({

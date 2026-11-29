@@ -37,6 +37,7 @@ function createInitialHud(stageNumber: number): HudSnapshot {
     prismsCollected: 0,
     totalPrisms: 0,
     dronesDestroyed: 0,
+    craftXRatio: 0,
     bannerText: null,
   };
 }
@@ -243,7 +244,9 @@ export default function App() {
           onToggleMute={toggleMute}
           onPause={handlePause}
           onRestart={() => startStageNow(selectedStage)}
-          onTouchSteer={(axis) => engineRef.current?.setVirtualSteer(axis)}
+          onSlideStart={() => engineRef.current?.beginTouchSlide()}
+          onSlideMove={(deltaPx, spanPx) => engineRef.current?.moveTouchSlide(deltaPx, spanPx)}
+          onSlideEnd={() => engineRef.current?.endTouchSlide()}
           onTouchJump={() => engineRef.current?.triggerVirtualJump()}
           onTouchDash={() => engineRef.current?.triggerVirtualDash()}
           onTouchFire={() => engineRef.current?.triggerVirtualFire()}

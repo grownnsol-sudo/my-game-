@@ -134,6 +134,7 @@ export interface HudSnapshot {
   prismsCollected: number;
   totalPrisms: number;
   dronesDestroyed: number;
+  craftXRatio: number; // -1..+1 lateral position ratio
   bannerText: string | null;
 }
 

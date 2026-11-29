@@ -142,6 +142,13 @@ export function computeEffectiveScoreMultiplier(player: PlayerSimState): number 
   return player.combo * flux;
 }
 
+export function computeSlideSteerAxis(currentX: number, targetX: number): number {
+  const clampedTarget = Math.max(-PLAYER_MAX_X, Math.min(PLAYER_MAX_X, targetX));
+  const delta = clampedTarget - currentX;
+  if (Math.abs(delta) < 0.04) return 0;
+  return Math.max(-1, Math.min(1, delta / 0.52));
+}
+
 export function applyPowerUpPickup(player: PlayerSimState, type: PowerUpType): void {
   const mult = computeEffectiveScoreMultiplier(player);
   if (type === 'shield') {

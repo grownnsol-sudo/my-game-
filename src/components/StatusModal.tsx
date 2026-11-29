@@ -49,14 +49,14 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               onClick={onResume}
               className="w-full py-3 rounded bg-sky-400 hover:bg-sky-300 text-slate-950 font-display font-bold text-sm tracking-wider uppercase cursor-pointer"
             >
-              Resume [Esc]
+              Resume <span className="hidden md:inline">[Esc]</span>
             </button>
             <button
               type="button"
               onClick={onRetry}
               className="w-full py-2.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-display font-semibold text-sm tracking-wider uppercase cursor-pointer"
             >
-              Restart Stage [R]
+              Restart Stage <span className="hidden md:inline">[R]</span>
             </button>
             <div className="grid grid-cols-2 gap-2.5">
               <button
