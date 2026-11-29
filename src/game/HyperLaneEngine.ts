@@ -10,6 +10,7 @@ import {
   buildSectorWardenBoss,
   createContactShadowTexture,
   createDeckTextures,
+  createSkylineWindowTextures,
   type CraftMeshRefs,
   type PowerUpMeshRefs,
 } from './meshes';
@@ -112,8 +113,18 @@ export class HyperLaneEngine {
   private railRight: THREE.Mesh;
   private railMat: THREE.MeshStandardMaterial;
 
+  private skyDome: THREE.Mesh;
+  private skyDomeUniforms: {
+    uZenithColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uGlowColor: { value: THREE.Color };
+  };
   private skylineInstances: THREE.InstancedMesh;
+  private skylineMap: THREE.CanvasTexture | null = null;
+  private skylineEmissiveMap: THREE.CanvasTexture | null = null;
   private archInstances: THREE.InstancedMesh;
+  private archTrimInstances: THREE.InstancedMesh;
+  private archTrimMat: THREE.MeshBasicMaterial;
   private skylineSeeds: Array<{ x: number; z: number; h: number; w: number }> = [];
   private archZOffsets: number[] = [];
 
@@ -195,6 +206,9 @@ export class HyperLaneEngine {
   private disposed = false;
   private resizeObserver: ResizeObserver | null = null;
   private bestScoreLookup: (stageNumber: number) => number;
+  private mobileDprCap = 1.5;
+  private perfFrameCount = 0;
+  private perfAccumDt = 0;
 
   constructor(
     container: HTMLElement,
@@ -236,16 +250,18 @@ export class HyperLaneEngine {
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
+    const disableRealShadow = this.isSoftwareGl || this.isMobileDevice;
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !disableRealShadow;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -254,7 +270,48 @@ export class HyperLaneEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.2, 260);
+    const initialAspect = width / height;
+    const baseFov = this.computeBaseFov(initialAspect);
+    this.camFov = baseFov;
+    this.camera = new THREE.PerspectiveCamera(baseFov, initialAspect, 0.2, 260);
+
+    // Procedural gradient sky dome (1 draw call, rich atmosphere instead of flat clear color)
+    this.skyDomeUniforms = {
+      uZenithColor: { value: new THREE.Color(0x04091a) },
+      uHorizonColor: { value: new THREE.Color(0x0c1938) },
+      uGlowColor: { value: new THREE.Color(0x38bdf8) },
+    };
+    const skyGeo = new THREE.SphereGeometry(215, 20, 12);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: this.skyDomeUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying float vNormY;
+        void main() {
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormY = normalize(position).y;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenithColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uGlowColor;
+        varying float vNormY;
+        void main() {
+          float h = clamp(vNormY, 0.0, 1.0);
+          vec3 sky = mix(uHorizonColor, uZenithColor, pow(h, 0.65));
+          float band = exp(-pow((vNormY - 0.04) * 7.5, 2.0));
+          sky += uGlowColor * (band * 0.28);
+          gl_FragColor = vec4(sky, 1.0);
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
 
     // Studio RoomEnvironment reflection on all devices
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -262,12 +319,12 @@ export class HyperLaneEngine {
     pmrem.dispose();
 
     // Lighting rig: warm key + cool hemisphere fill
-    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.85);
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.55);
+    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 1.6);
     this.keyLight.position.set(16, 28, 12);
-    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.castShadow = !disableRealShadow;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 90;
@@ -288,20 +345,20 @@ export class HyperLaneEngine {
     deckGeo.rotateX(-Math.PI / 2);
     this.deckMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.48,
-      metalness: 0.35,
+      roughness: 0.38,
+      metalness: 0.44,
     });
     this.deckMesh = new THREE.Mesh(deckGeo, this.deckMaterial);
-    this.deckMesh.receiveShadow = !this.isSoftwareGl;
+    this.deckMesh.receiveShadow = !disableRealShadow;
     this.scene.add(this.deckMesh);
 
     // Side guardrails
     this.railMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.75,
-      metalness: 0.7,
-      roughness: 0.25,
+      emissiveIntensity: 0.85,
+      metalness: 0.72,
+      roughness: 0.22,
     });
     const railGeo = new THREE.BoxGeometry(0.28, 0.36, 220);
     this.railLeft = new THREE.Mesh(railGeo, this.railMat);
@@ -310,16 +367,24 @@ export class HyperLaneEngine {
     this.railRight.position.set(5.55, 0.18, 0);
     this.scene.add(this.railLeft, this.railRight);
 
-    // Distant architectural stepped skyline spires (InstancedMesh)
+    // Distant architectural stepped skyline spires with procedural lit window facade
     const lowerTier = new THREE.BoxGeometry(1, 0.68, 1);
     lowerTier.translate(0, -0.16, 0);
     const upperTier = new THREE.BoxGeometry(0.62, 0.36, 0.62);
     upperTier.translate(0, 0.34, 0);
     const towerGeo = mergeGeometries([lowerTier, upperTier])!;
+    const maxAniso = this.getTargetAnisotropy();
+    const winTex = createSkylineWindowTextures(maxAniso);
+    this.skylineMap = winTex.map;
+    this.skylineEmissiveMap = winTex.emissiveMap;
     const towerMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.58,
-      roughness: 0.48,
+      color: 0xffffff,
+      map: winTex.map,
+      emissive: 0xffffff,
+      emissiveMap: winTex.emissiveMap,
+      emissiveIntensity: 0.85,
+      metalness: 0.52,
+      roughness: 0.42,
     });
     const towerCount = 44;
     this.skylineInstances = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
@@ -333,13 +398,13 @@ export class HyperLaneEngine {
         h: 18 + ((i * 13) % 36),
         w: 2.8 + (i % 4) * 1.1,
       });
-      _color.setHex(i % 3 === 0 ? 0x334155 : 0x1e293b);
+      _color.setHex(i % 3 === 0 ? 0xdbeafe : i % 2 === 0 ? 0x94a3b8 : 0xcbd5e1);
       this.skylineInstances.setColorAt(i, _color);
     }
     this.skylineInstances.instanceColor!.needsUpdate = true;
     this.scene.add(this.skylineInstances);
 
-    // Grounded 3-part skyway gantry arches (left strut + right strut + crossbeam)
+    // Grounded 3-part skyway gantry arches + 1-draw-call neon underside trim strips
     const archLeft = new THREE.BoxGeometry(0.32, 6.2, 0.45);
     archLeft.translate(-5.55, 3.1, 0);
     const archRight = new THREE.BoxGeometry(0.32, 6.2, 0.45);
@@ -349,19 +414,26 @@ export class HyperLaneEngine {
     const ribGeo = mergeGeometries([archLeft, archRight, archTop])!;
     const ribMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      metalness: 0.8,
-      roughness: 0.25,
+      metalness: 0.82,
+      roughness: 0.24,
     });
     const ribCount = 14;
     this.archInstances = new THREE.InstancedMesh(ribGeo, ribMat, ribCount);
     this.archInstances.frustumCulled = false;
+
+    const archTrimGeo = new THREE.BoxGeometry(10.6, 0.08, 0.14);
+    archTrimGeo.translate(0, 6.01, 0);
+    this.archTrimMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    this.archTrimInstances = new THREE.InstancedMesh(archTrimGeo, this.archTrimMat, ribCount);
+    this.archTrimInstances.frustumCulled = false;
+
     for (let i = 0; i < ribCount; i++) {
       this.archZOffsets.push(-i * 18);
     }
-    this.scene.add(this.archInstances);
+    this.scene.add(this.archInstances, this.archTrimInstances);
 
     // Player Hyper-Craft
-    this.craft = buildPlayerCraft(this.shadowTexture, this.isSoftwareGl);
+    this.craft = buildPlayerCraft(this.shadowTexture, disableRealShadow);
     this.scene.add(this.craft.root);
 
     // Pooled projectiles
@@ -439,10 +511,11 @@ export class HyperLaneEngine {
 
     this.bindEvents();
     this.updateTitleShowcase(0.016);
-    this.camPosX = -3.4;
-    this.camPosY = 2.65;
-    this.camPosZ = 6.9;
-    this.camLookX = -1.7;
+    const isPortrait = initialAspect < 0.85;
+    this.camPosX = isPortrait ? -2.2 : -3.4;
+    this.camPosY = isPortrait ? 3.35 : 2.65;
+    this.camPosZ = isPortrait ? 8.35 : 6.9;
+    this.camLookX = isPortrait ? -0.9 : -1.7;
     this.camLookY = 1.0;
     this.camLookZ = -14;
     this.camera.position.set(this.camPosX, this.camPosY, this.camPosZ);
@@ -451,6 +524,22 @@ export class HyperLaneEngine {
 
     this.lastTs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    return this.isMobileDevice ? Math.min(dpr, this.mobileDprCap) : Math.min(dpr, 2);
+  }
+
+  private getTargetAnisotropy(): number {
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    return this.isMobileDevice ? Math.min(4, maxAniso) : maxAniso;
+  }
+
+  private computeBaseFov(aspect: number): number {
+    const portraitBoost = aspect < 0.9 ? Math.min(20, (0.9 - aspect) * 44) : 0;
+    return 62 + portraitBoost;
   }
 
   private bindEvents(): void {
@@ -473,8 +562,16 @@ export class HyperLaneEngine {
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     this.isMobileDevice = coarse || width < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const disableRealShadow = this.isSoftwareGl || this.isMobileDevice;
+    this.renderer.shadowMap.enabled = !disableRealShadow;
+    this.keyLight.castShadow = !disableRealShadow;
+    this.deckMaterial.bumpMap = this.isMobileDevice ? null : this.deckBump;
+    this.deckMaterial.needsUpdate = true;
+
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.camera.aspect = width / height;
+    this.camFov = this.computeBaseFov(this.camera.aspect);
+    this.camera.fov = this.camFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
   };
@@ -737,8 +834,14 @@ export class HyperLaneEngine {
   }
 
   private applyLightingProfile(profile: StageLightingProfile, fogDensity: number): void {
+    const effectiveFogDensity = fogDensity * (this.isMobileDevice ? 1.12 : 1.0);
     this.scene.background = new THREE.Color(profile.skyHorizonHex);
-    this.scene.fog = new THREE.FogExp2(profile.fogHex, fogDensity);
+    this.scene.fog = new THREE.FogExp2(profile.fogHex, effectiveFogDensity);
+
+    this.skyDomeUniforms.uHorizonColor.value.setHex(profile.skyHorizonHex);
+    this.skyDomeUniforms.uZenithColor.value.setHex(profile.skyHorizonHex).multiplyScalar(0.32);
+    this.skyDomeUniforms.uGlowColor.value.setHex(profile.accentPrimaryHex);
+
     this.keyLight.color.setHex(profile.keyLightHex);
     this.keyLight.intensity = profile.keyLightIntensity;
     this.activeKeyLightX = profile.keyLightPosX;
@@ -747,11 +850,13 @@ export class HyperLaneEngine {
 
     this.railMat.color.setHex(profile.accentPrimaryHex);
     this.railMat.emissive.setHex(profile.accentPrimaryHex);
+    this.archTrimMat.color.setHex(profile.accentPrimaryHex);
   }
 
   private buildStageScene(stage: StageDefinition): void {
     this.clearStageGroup();
     const { sector, lighting } = stage;
+    const disableRealShadow = this.isSoftwareGl || this.isMobileDevice;
 
     // Apply per-stage lighting & atmosphere
     this.applyLightingProfile(lighting, sector.fogDensity);
@@ -759,18 +864,17 @@ export class HyperLaneEngine {
     // Update deck textures
     this.deckMap?.dispose();
     this.deckBump?.dispose();
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const { map, bumpMap } = createDeckTextures(sector, maxAniso);
+    const { map, bumpMap } = createDeckTextures(sector, this.getTargetAnisotropy());
     this.deckMap = map;
     this.deckBump = bumpMap;
     this.deckMaterial.map = map;
-    this.deckMaterial.bumpMap = bumpMap;
-    this.deckMaterial.bumpScale = 0.03;
+    this.deckMaterial.bumpMap = this.isMobileDevice ? null : bumpMap;
+    this.deckMaterial.bumpScale = this.isMobileDevice ? 0 : 0.03;
     this.deckMaterial.needsUpdate = true;
 
-    // Build obstacles
+    // Build obstacles (shared geometries, shared per-sector materials, grounded contact shadows)
     for (const obs of stage.obstacles) {
-      const mesh = buildObstacleMesh(obs.kind, sector, this.isSoftwareGl);
+      const mesh = buildObstacleMesh(obs.kind, sector, disableRealShadow, this.shadowTexture);
       mesh.position.set(obs.x, 0, obs.z);
       this.stageGroup.add(mesh);
       this.obstacleVisuals.push({ def: obs, mesh });
@@ -819,7 +923,7 @@ export class HyperLaneEngine {
   }
 
   private updateStageVisibilityWindow(anchorZ: number): void {
-    const minZ = anchorZ - 195;
+    const minZ = anchorZ - (this.isMobileDevice ? 155 : 195);
     const maxZ = anchorZ + 14;
 
     for (let i = 0; i < this.obstacleVisuals.length; i++) {
@@ -925,7 +1029,8 @@ export class HyperLaneEngine {
   }
 
   private updateWorldScrolling(baseZ: number): void {
-    // Keep deck centered ahead of craft & scroll UV smoothly
+    // Keep sky dome & deck centered ahead of craft & scroll UV smoothly
+    this.skyDome.position.set(0, 0, baseZ - 20);
     const deckCenterZ = baseZ - 85;
     this.deckMesh.position.z = deckCenterZ;
     this.railLeft.position.z = deckCenterZ;
@@ -934,13 +1039,15 @@ export class HyperLaneEngine {
     if (this.deckMap) {
       this.deckMap.offset.y = (-deckCenterZ / 220) * 14;
     }
-    if (this.deckBump) {
+    if (this.deckBump && !this.isMobileDevice) {
       this.deckBump.offset.y = (-deckCenterZ / 220) * 14;
     }
 
     // Move key light along with craft for crisp tight shadow frustum
-    this.keyLight.position.set(this.activeKeyLightX, 28, baseZ + 8);
-    this.keyLight.target.position.set(0, 0, baseZ - 14);
+    if (this.keyLight.castShadow) {
+      this.keyLight.position.set(this.activeKeyLightX, 28, baseZ + 8);
+      this.keyLight.target.position.set(0, 0, baseZ - 14);
+    }
 
     // Wrap skyline towers ahead of player
     for (let i = 0; i < this.skylineSeeds.length; i++) {
@@ -957,7 +1064,7 @@ export class HyperLaneEngine {
     }
     this.skylineInstances.instanceMatrix.needsUpdate = true;
 
-    // Wrap overhead structural ribs
+    // Wrap overhead structural ribs + glowing neon underside trim
     for (let i = 0; i < this.archZOffsets.length; i++) {
       let az = this.archZOffsets[i];
       while (az > baseZ + 22) az -= 14 * 18;
@@ -968,8 +1075,10 @@ export class HyperLaneEngine {
       _scale.set(1, 1, 1);
       _mat4.compose(_vec3, _quat, _scale);
       this.archInstances.setMatrixAt(i, _mat4);
+      this.archTrimInstances.setMatrixAt(i, _mat4);
     }
     this.archInstances.instanceMatrix.needsUpdate = true;
+    this.archTrimInstances.instanceMatrix.needsUpdate = true;
   }
 
   private tick = (now: number): void => {
@@ -978,6 +1087,21 @@ export class HyperLaneEngine {
     this.lastTs = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsedTime += dt;
+
+    // Lightweight adaptive DPR governor on hardware mobile GPUs if frame times exceed 36ms
+    if (this.isMobileDevice && !this.isSoftwareGl && this.mobileDprCap > 1.15 && rawDt > 0 && rawDt < 0.25) {
+      this.perfFrameCount += 1;
+      this.perfAccumDt += rawDt;
+      if (this.perfFrameCount >= 45) {
+        const avgDt = this.perfAccumDt / this.perfFrameCount;
+        this.perfFrameCount = 0;
+        this.perfAccumDt = 0;
+        if (avgDt > 0.036) {
+          this.mobileDprCap = 1.15;
+          this.renderer.setPixelRatio(this.getTargetPixelRatio());
+        }
+      }
+    }
 
     if (this.phase === 'title') {
       this.updateTitleShowcase(dt);
@@ -1005,17 +1129,25 @@ export class HyperLaneEngine {
     this.craft.aegisBubble.visible = false;
     this.craft.boostAura.visible = false;
 
+    const isPortrait = this.camera.aspect < 0.85;
     const orbitAngle = Math.sin(this.elapsedTime * 0.25) * 0.28;
-    const targetCamX = -3.4 + swayX * 0.35 + Math.sin(orbitAngle) * 1.4;
-    const targetCamY = 2.65 + Math.sin(this.elapsedTime * 0.4) * 0.3;
-    const targetCamZ = cruiseZ + 6.9;
+    const targetCamX = (isPortrait ? -2.2 : -3.4) + swayX * 0.35 + Math.sin(orbitAngle) * (isPortrait ? 0.9 : 1.4);
+    const targetCamY = (isPortrait ? 3.35 : 2.65) + Math.sin(this.elapsedTime * 0.4) * 0.25;
+    const targetCamZ = cruiseZ + (isPortrait ? 8.35 : 6.9);
 
     this.camPosX = THREE.MathUtils.damp(this.camPosX, targetCamX, 4, dt);
     this.camPosY = THREE.MathUtils.damp(this.camPosY, targetCamY, 4, dt);
     this.camPosZ = THREE.MathUtils.damp(this.camPosZ, targetCamZ, 6, dt);
-    this.camLookX = THREE.MathUtils.damp(this.camLookX, -1.7 + swayX * 0.45, 4, dt);
+    this.camLookX = THREE.MathUtils.damp(this.camLookX, (isPortrait ? -0.9 : -1.7) + swayX * 0.45, 4, dt);
     this.camLookY = THREE.MathUtils.damp(this.camLookY, 1.0, 4, dt);
     this.camLookZ = THREE.MathUtils.damp(this.camLookZ, cruiseZ - 14, 6, dt);
+
+    const titleFov = this.computeBaseFov(this.camera.aspect);
+    if (Math.abs(this.camera.fov - titleFov) > 0.1) {
+      this.camFov = titleFov;
+      this.camera.fov = titleFov;
+      this.camera.updateProjectionMatrix();
+    }
 
     this.camera.position.set(this.camPosX, this.camPosY, this.camPosZ);
     this.camera.lookAt(this.camLookX, this.camLookY, this.camLookZ);
@@ -1362,9 +1494,9 @@ export class HyperLaneEngine {
       return;
     }
 
-    // Throttle HUD React updates to ~15Hz
+    // Throttle HUD React updates to ~10Hz so DOM layout never steals WebGL frame time
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.065) {
+    if (this.hudEmitAccum >= 0.1) {
       this.hudEmitAccum = 0;
       this.emitHudSnapshot();
     }
@@ -1472,27 +1604,29 @@ export class HyperLaneEngine {
   }
 
   private applyCameraTransform(dt: number): void {
-    const targetCamX = this.player.x * 0.62;
-    const targetCamY = 3.05 + this.player.y * 0.48;
-    const targetCamZ = this.player.z + 6.9;
+    const isPortrait = this.camera.aspect < 0.85;
+    const targetCamX = this.player.x * (isPortrait ? 0.52 : 0.62);
+    const targetCamY = (isPortrait ? 3.55 : 3.05) + this.player.y * 0.48;
+    const targetCamZ = this.player.z + (isPortrait ? 8.15 : 6.9);
 
     this.camPosX = THREE.MathUtils.damp(this.camPosX, targetCamX, 11, dt);
     this.camPosY = THREE.MathUtils.damp(this.camPosY, targetCamY, 10, dt);
     this.camPosZ = THREE.MathUtils.damp(this.camPosZ, targetCamZ, 20, dt);
 
-    this.camLookX = THREE.MathUtils.damp(this.camLookX, this.player.x * 0.45, 12, dt);
+    this.camLookX = THREE.MathUtils.damp(this.camLookX, this.player.x * 0.42, 12, dt);
     this.camLookY = THREE.MathUtils.damp(this.camLookY, 1.0 + this.player.y * 0.35, 10, dt);
     this.camLookZ = THREE.MathUtils.damp(this.camLookZ, this.player.z - 16, 20, dt);
 
-    // Dynamic FOV kick on speed boost / dash / cryo slow
+    // Aspect-aware FOV + dynamic FOV kick on speed boost / dash / cryo slow
+    const baseFov = this.computeBaseFov(this.camera.aspect);
     const targetFov =
       this.player.dashTimer > 0
-        ? 75
+        ? baseFov + 11
         : this.player.powerUps.speedBoost > 0 || this.player.padBoostTimer > 0
-          ? 72
+          ? baseFov + 8
           : this.player.powerUps.speedSlow > 0
-            ? 55
-            : 62;
+            ? baseFov - 6
+            : baseFov;
     this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 8, dt);
     if (Math.abs(this.camera.fov - this.camFov) > 0.05) {
       this.camera.fov = this.camFov;
@@ -1647,6 +1781,8 @@ export class HyperLaneEngine {
 
     this.deckMap?.dispose();
     this.deckBump?.dispose();
+    this.skylineMap?.dispose();
+    this.skylineEmissiveMap?.dispose();
     this.shadowTexture.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
