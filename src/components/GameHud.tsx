@@ -335,6 +335,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                tabIndex={-1}
                 aria-label="Fire Pulse Blaster"
                 onPointerDown={(e) => {
                   e.stopPropagation();
@@ -346,6 +347,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
               <button
                 type="button"
+                tabIndex={-1}
                 aria-label="Phase Dash"
                 onPointerDown={(e) => {
                   e.stopPropagation();
@@ -357,6 +359,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
               <button
                 type="button"
+                tabIndex={-1}
                 aria-label="Jump"
                 onPointerDown={(e) => {
                   e.stopPropagation();

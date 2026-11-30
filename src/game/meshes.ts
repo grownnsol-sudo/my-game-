@@ -39,6 +39,7 @@ interface SectorMaterialBundle {
   jetLampMat: THREE.MeshBasicMaterial;
   laneWarningMat: THREE.MeshBasicMaterial;
   boostPadMat: THREE.MeshStandardMaterial;
+  portalCurtainMat: THREE.MeshBasicMaterial;
 }
 
 const sectorMaterialCache = new Map<number, SectorMaterialBundle>();
@@ -86,10 +87,26 @@ function getSectorMaterialBundle(sector: SectorTheme): SectorMaterialBundle {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       }),
+      portalCurtainMat: new THREE.MeshBasicMaterial({
+        color: sector.accentPrimaryHex,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
     };
     sectorMaterialCache.set(sector.id, bundle);
   }
   return bundle;
+}
+
+export function getSharedPrismAssets(sector: SectorTheme): {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+} {
+  const bundle = getSectorMaterialBundle(sector);
+  const geometry = getSharedGeometry('energy_prism', () => new THREE.OctahedronGeometry(0.32, 0));
+  return { geometry, material: bundle.accentEmissive };
 }
 
 interface PowerUpMaterialBundle {
@@ -1012,23 +1029,10 @@ export function buildSectorWardenBoss(sector: SectorTheme): {
   ring: THREE.Mesh;
 } {
   const root = new THREE.Group();
-
-  const hullMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    metalness: 0.78,
-    roughness: 0.3,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd5e1,
-    metalness: 0.88,
-    roughness: 0.2,
-  });
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: sector.hazardHex,
-    emissive: sector.hazardHex,
-    emissiveIntensity: 1.7,
-    roughness: 0.15,
-  });
+  const mats = getSectorMaterialBundle(sector);
+  const hullMat = mats.darkArmor;
+  const trimMat = mats.polishedSteel;
+  const coreMat = mats.hazardEmissive;
 
   const mainHull = new THREE.Mesh(
     getSharedGeometry('boss_hull', () => new THREE.BoxGeometry(3.4, 1.4, 2.2)),
@@ -1072,16 +1076,9 @@ export function buildSectorWardenBoss(sector: SectorTheme): {
 
 export function buildFinishPortal(sector: SectorTheme): THREE.Group {
   const group = new THREE.Group();
-  const pillarMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    metalness: 0.82,
-    roughness: 0.22,
-  });
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: sector.accentPrimaryHex,
-    emissive: sector.accentPrimaryHex,
-    emissiveIntensity: 1.5,
-  });
+  const mats = getSectorMaterialBundle(sector);
+  const pillarMat = mats.polishedSteel;
+  const glowMat = mats.accentEmissive;
 
   const postGeo = getSharedGeometry('portal_post', () => new THREE.BoxGeometry(0.75, 6.2, 0.9));
   const left = new THREE.Mesh(postGeo, pillarMat);
@@ -1106,13 +1103,7 @@ export function buildFinishPortal(sector: SectorTheme): THREE.Group {
 
   const curtain = new THREE.Mesh(
     getSharedGeometry('portal_curtain', () => new THREE.PlaneGeometry(9.8, 5.6)),
-    new THREE.MeshBasicMaterial({
-      color: sector.accentPrimaryHex,
-      transparent: true,
-      opacity: 0.18,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
+    mats.portalCurtainMat,
   );
   curtain.position.set(0, 2.8, 0);
   group.add(curtain);

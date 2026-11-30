@@ -83,6 +83,11 @@ export default function App() {
     document.body.dataset.state = phase;
   }, [phase]);
 
+  // Guard engine keyboard handling while StageSelectModal is open
+  useEffect(() => {
+    engineRef.current?.setModalOpen(stageModalOpen);
+  }, [stageModalOpen]);
+
   const startStageNow = useCallback((stageNumber: number) => {
     arcadeAudio.unlock();
     if (document.activeElement instanceof HTMLElement) {
@@ -155,9 +160,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global keyboard shortcuts (Title Start with Enter/Space, Mute [M])
+  // Global keyboard shortcuts (Escape closes modal, Title Start with Enter/Space, Mute [M])
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' && stageModalOpenRef.current) {
+        e.preventDefault();
+        setStageModalOpen(false);
+        return;
+      }
       if (e.code === 'KeyM') {
         e.preventDefault();
         toggleMute();

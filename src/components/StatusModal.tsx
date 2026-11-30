@@ -34,7 +34,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
         aria-label="Game Paused"
         className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#03060e]/75"
       >
-        <div className="w-full max-w-sm rounded-md bg-[#0b1120] border border-slate-700/90 p-6 shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
+        <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-md bg-[#0b1120] border border-slate-700/90 p-6 shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
           <div className="font-mono-num text-xs tracking-widest uppercase text-sky-400">
             STAGE {String(stageNumber).padStart(2, '0')} · {sectorName}
           </div>
@@ -91,7 +91,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
         aria-label={isVictory ? 'Stage Cleared' : 'Hull Breached'}
         className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#03060e]/80"
       >
-        <div className="w-full max-w-md rounded-md bg-[#0b1120] border border-slate-700/90 p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
+        <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-md bg-[#0b1120] border border-slate-700/90 p-6 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
           <div className="flex items-center justify-between">
             <span
               className={`font-mono-num text-xs font-bold tracking-widest uppercase ${

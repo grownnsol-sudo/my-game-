@@ -29,9 +29,9 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
       aria-label="100 Stage Sector Map"
       className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#03060e]/80"
     >
-      <div className="w-full max-w-3xl rounded-md bg-[#0b1120] border border-slate-700/80 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[90dvh] flex flex-col rounded-md bg-[#0b1120] border border-slate-700/80 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#080d1a]">
+        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#080d1a]">
           <div>
             <h2 className="font-display font-bold text-xl tracking-wider uppercase text-white">
               Sector Navigation · 100 Stages
@@ -51,7 +51,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
         </div>
 
         {/* 5 Sector Tabs */}
-        <div className="grid grid-cols-5 border-b border-slate-800 bg-[#090e1b]">
+        <div className="shrink-0 grid grid-cols-5 border-b border-slate-800 bg-[#090e1b]">
           {SECTORS.map((sec, idx) => {
             const isActive = idx === activeSectorIdx;
             const rangeStart = idx * 20 + 1;
@@ -79,7 +79,7 @@ export const StageSelectModal: React.FC<StageSelectModalProps> = ({
         </div>
 
         {/* Stage Grid (20 stages per sector = 100 total) */}
-        <div className="p-5 sm:p-6">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1">
           <div className="flex items-center justify-between mb-4">
             <span
               className="font-display font-bold text-sm tracking-wider uppercase"

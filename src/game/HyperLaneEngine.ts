@@ -11,6 +11,7 @@ import {
   createContactShadowTexture,
   createDeckTextures,
   createSkylineWindowTextures,
+  getSharedPrismAssets,
   type CraftMeshRefs,
   type PowerUpMeshRefs,
 } from './meshes';
@@ -209,6 +210,7 @@ export class HyperLaneEngine {
   private mobileDprCap = 1.5;
   private perfFrameCount = 0;
   private perfAccumDt = 0;
+  private uiModalOpen = false;
 
   constructor(
     container: HTMLElement,
@@ -578,6 +580,7 @@ export class HyperLaneEngine {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     arcadeAudio.unlock();
+    if (this.uiModalOpen) return;
     const code = e.code;
 
     if (code === 'Escape' || code === 'KeyP') {
@@ -750,6 +753,15 @@ export class HyperLaneEngine {
     this.fireQueued = true;
   }
 
+  public setModalOpen(open: boolean): void {
+    this.uiModalOpen = open;
+    if (open) {
+      this.heldKeys.clear();
+      this.virtualSteer = 0;
+      this.endTouchSlide();
+    }
+  }
+
   public setPhase(phase: GamePhase): void {
     this.phase = phase;
     if (phase !== 'playing') {
@@ -783,6 +795,11 @@ export class HyperLaneEngine {
     this.craftScaleY = 1;
     this.craftScaleZ = 1;
     this.craftRoll = 0;
+    this.craft.hullMaterial.emissive.setHex(0x000000);
+    this.craft.hullMaterial.emissiveIntensity = 0;
+    this.craft.bodyGroup.visible = true;
+    this.craft.aegisBubble.visible = false;
+    this.craft.boostAura.visible = false;
 
     this.heldKeys.clear();
     this.jumpQueued = false;
@@ -889,15 +906,8 @@ export class HyperLaneEngine {
       this.powerUpVisuals.push({ def: pu, refs });
     }
 
-    // Build Energy Prisms
-    const prismGeo = new THREE.OctahedronGeometry(0.32, 0);
-    const prismMat = new THREE.MeshStandardMaterial({
-      color: sector.accentPrimaryHex,
-      emissive: sector.accentPrimaryHex,
-      emissiveIntensity: 1.25,
-      metalness: 0.3,
-      roughness: 0.2,
-    });
+    // Build Energy Prisms (reuses cached geometry & sector emissive material)
+    const { geometry: prismGeo, material: prismMat } = getSharedPrismAssets(sector);
     for (const pr of stage.prisms) {
       const mesh = new THREE.Mesh(prismGeo, prismMat);
       mesh.position.set(pr.x, pr.y, pr.z);
@@ -1154,8 +1164,15 @@ export class HyperLaneEngine {
   }
 
   private updateGameplay(dt: number): void {
-    // Handle defeat linger beat (0.45s slow-mo crash beat before Game Over modal)
+    if (this.hitFlashTimer > 0) {
+      this.hitFlashTimer -= dt;
+      this.craft.hullMaterial.emissive.setHex(this.hitFlashTimer > 0 ? 0xffffff : 0x000000);
+      this.craft.hullMaterial.emissiveIntensity = this.hitFlashTimer > 0 ? 1.2 : 0;
+    }
+
+    // Handle defeat linger beat (0.48s slow-mo crash beat before Game Over modal)
     if (this.pendingDefeatTimer > 0) {
+      this.craft.bodyGroup.visible = true;
       this.pendingDefeatTimer -= dt;
       this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 1.4);
       this.applyCameraTransform(dt);
@@ -1169,12 +1186,6 @@ export class HyperLaneEngine {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.bannerText = null;
-    }
-
-    if (this.hitFlashTimer > 0) {
-      this.hitFlashTimer -= dt;
-      this.craft.hullMaterial.emissive.setHex(this.hitFlashTimer > 0 ? 0xffffff : 0x000000);
-      this.craft.hullMaterial.emissiveIntensity = this.hitFlashTimer > 0 ? 1.2 : 0;
     }
 
     // Hitstop freeze (camera shake & particles continue in real dt)
@@ -1210,6 +1221,7 @@ export class HyperLaneEngine {
       this.fireQueued = false;
     }
 
+    const prevPlayerZ = this.player.z;
     const simEvents = stepPlayerSimulation(this.player, {
       steerAxis,
       jumpHeld,
@@ -1255,6 +1267,7 @@ export class HyperLaneEngine {
     for (const item of this.obstacleVisuals) {
       const obs = item.def;
       if (obs.destroyed || !item.mesh.visible) continue;
+      const prevObsZ = obs.z;
       if (obs.kind === 'sweeper' || obs.kind === 'drone') {
         const wx = getObstacleWorldX(obs, this.runTime);
         item.mesh.position.x = wx;
@@ -1271,8 +1284,17 @@ export class HyperLaneEngine {
         }
       }
 
-      if (Math.abs(obs.z - this.player.z) > 6) continue;
-      const outcome = checkObstacleHit(this.player, obs, this.runTime);
+      if (Math.abs(obs.z - this.player.z) > 6 && Math.abs(prevObsZ - prevPlayerZ) > 6) continue;
+      let outcome = checkObstacleHit(this.player, obs, this.runTime);
+      if (outcome === 'none') {
+        const halfSumZ = 0.68 + obs.depth * 0.5;
+        if (prevObsZ <= prevPlayerZ + halfSumZ && obs.z >= this.player.z - halfSumZ) {
+          const savedObsZ = obs.z;
+          obs.z = this.player.z;
+          outcome = checkObstacleHit(this.player, obs, this.runTime);
+          obs.z = savedObsZ;
+        }
+      }
 
       if (outcome === 'boost_pad') {
         if (this.player.padBoostTimer <= 0.1) {
@@ -1368,9 +1390,10 @@ export class HyperLaneEngine {
       }
     }
 
-    // Update Pulse Blaster Projectiles
+    // Update Pulse Blaster Projectiles (swept-Z check prevents tunneling past fast oncoming jets)
     for (const proj of this.projectiles) {
       if (!proj.active) continue;
+      const prevProjZ = proj.z;
       proj.z += proj.vz * dt;
       proj.mesh.position.set(proj.x, proj.y, proj.z);
       if (proj.z < this.player.z - 85) {
@@ -1379,12 +1402,15 @@ export class HyperLaneEngine {
         continue;
       }
 
+      const segMinZ = Math.min(prevProjZ, proj.z) - 1.8;
+      const segMaxZ = Math.max(prevProjZ, proj.z) + 1.8;
+
       // Check collision with destructible Drones & Oncoming Jets
       for (const item of this.obstacleVisuals) {
         const obs = item.def;
         if (!obs.destructible || obs.destroyed) continue;
         const wx = getObstacleWorldX(obs, this.runTime);
-        if (Math.abs(proj.z - obs.z) < 2.2 && Math.abs(proj.x - wx) < 1.35) {
+        if (obs.z >= segMinZ && obs.z <= segMaxZ && Math.abs(proj.x - wx) < 1.35) {
           obs.destroyed = true;
           item.mesh.visible = false;
           proj.active = false;
@@ -1406,7 +1432,7 @@ export class HyperLaneEngine {
       if (proj.active && this.bossActive && !this.bossDefeated && this.bossVisual) {
         const bx = this.bossVisual.root.position.x;
         const bz = this.bossVisual.root.position.z;
-        if (Math.abs(proj.z - bz) < 2.2 && Math.abs(proj.x - bx) < 3.0) {
+        if (bz >= segMinZ && bz <= segMaxZ && Math.abs(proj.x - bx) < 3.0) {
           proj.active = false;
           proj.mesh.visible = false;
           this.bossHp = Math.max(0, this.bossHp - 1);
@@ -1419,6 +1445,10 @@ export class HyperLaneEngine {
             for (const t of this.bossTelegraphs) {
               t.active = false;
               t.mesh.visible = false;
+            }
+            for (const b of this.bossBolts) {
+              b.active = false;
+              b.mesh.visible = false;
             }
             this.player.score += Math.round(1200 * computeEffectiveScoreMultiplier(this.player));
             this.hitstopTimer = 0.07;
@@ -1517,6 +1547,10 @@ export class HyperLaneEngine {
       for (const t of this.bossTelegraphs) {
         t.active = false;
         t.mesh.visible = false;
+      }
+      for (const b of this.bossBolts) {
+        b.active = false;
+        b.mesh.visible = false;
       }
       return;
     }
